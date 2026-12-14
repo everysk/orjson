@@ -291,11 +291,20 @@ impl BytesWriter {
     pub fn write_escaped_str(&mut self, value: &str) -> Result<(), SerializeError> {
         // At most 8 bytes of output for each byte, plus the quotes and the
         // formatter's final vector store.
-        // everysk: plain arithmetic, as in 3.13.0. No overflow: a str is
-        // smaller than the address space, so 8 times its length fits, and
-        // `len` is below `cap`, which is below isize::MAX.
-        let need = value.len() * 8 + 32;
-        if self.len + need >= self.avail {
+        // everysk: on 64-bit, plain arithmetic, as in 3.13.0: a str is far
+        // smaller than 2^61 bytes, so 8 times its length fits, and `len` is
+        // below `cap`, which is below isize::MAX. On 32-bit, a str of 512 MiB
+        // or more makes 8 times its length wrap, so the arithmetic saturates
+        // and `grow` gives OutputTooLarge. `cfg!` is a constant, so the 64-bit
+        // build has no extra instruction.
+        let (need, end) = if cfg!(target_pointer_width = "64") {
+            let need = value.len() * 8 + 32;
+            (need, self.len + need)
+        } else {
+            let need = value.len().saturating_mul(8).saturating_add(32);
+            (need, self.len.saturating_add(need))
+        };
+        if end >= self.avail {
             // everysk: out of line, to keep the callers small. This function
             // is inlined in every container loop.
             cold_path!();
