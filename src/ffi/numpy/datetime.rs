@@ -96,6 +96,10 @@ impl NumpyDatetimeUnit {
                 match uni.as_str() {
                     Some(as_str) => {
                         if as_str.len() < 5 {
+                            unsafe {
+                                Py_DECREF(dtype);
+                                Py_DECREF(descr);
+                            }
                             return Self::NaT;
                         }
                         // unit descriptions are found at
@@ -115,7 +119,7 @@ impl NumpyDatetimeUnit {
                             "fs" => Self::Femtoseconds,
                             "as" => Self::Attoseconds,
                             "generic" => Self::Generic,
-                            _ => unreachable!(),
+                            _ => Self::Generic,
                         };
                         unsafe {
                             Py_DECREF(dtype);
@@ -144,9 +148,9 @@ impl NumpyDatetimeUnit {
                 }
             }
             Self::Months => {
-                let year = val / 12 + 1970;
-                let month = val % 12 + 1;
-                if !(0..=9999).contains(&year) || !(0..=12).contains(&month) {
+                let year = val.div_euclid(12) + 1970;
+                let month = val.rem_euclid(12) + 1;
+                if !(0..=9999).contains(&year) {
                     cold_path!();
                     return Err(NumpyDateTimeError::Unrepresentable { unit: self, val });
                 } else {

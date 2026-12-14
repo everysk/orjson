@@ -2,7 +2,12 @@
 # Copyright ijl (2020-2026), Ben Sully (2021), Nazar Kostetskyi (2022), Aviram Hassan (2020-2021), Marco Ribeiro (2020), Eric Jolibois (2021)
 # mypy: ignore-errors
 
+import gc
+import json
+import subprocess
 import sys
+import textwrap
+import tracemalloc
 
 import pytest
 
@@ -17,8 +22,129 @@ def numpy_default(obj):
     raise TypeError
 
 
+def test_cached_numpy_type_stays_alive_after_export_removed():
+    code = """\
+import gc
+import sys
+import weakref
+from types import ModuleType
+import orjson
+
+fake = ModuleType('numpy')
+for name in ('half', 'float32', 'float64', 'int8', 'int16', 'int32',
+             'int64', 'uint8', 'uint16', 'uint32', 'uint64', 'bool_',
+             'datetime64'):
+    setattr(fake, name, int)
+cached = type('CachedArray', (), {'__slots__': ()})
+weak = weakref.ref(cached)
+fake.ndarray = cached
+sys.modules['numpy'] = fake
+try:
+    orjson.dumps(object(), option=orjson.OPT_SERIALIZE_NUMPY)
+except TypeError:
+    pass
+del fake.ndarray
+del cached
+gc.collect()
+assert weak() is not None
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.skipif(numpy is None, reason="numpy is not installed")
 class TestNumpy:
+    def test_generic_datetime64_failure_does_not_leak(self):
+        array = numpy.empty(1, dtype="datetime64")
+        for _ in range(50):
+            with pytest.raises(TypeError):
+                orjson.dumps(array, option=orjson.OPT_SERIALIZE_NUMPY)
+
+        gc.collect()
+        tracemalloc.start()
+        before = tracemalloc.get_traced_memory()[0]
+        try:
+            for _ in range(2_000):
+                with pytest.raises(TypeError):
+                    orjson.dumps(array, option=orjson.OPT_SERIALIZE_NUMPY)
+            gc.collect()
+            assert tracemalloc.get_traced_memory()[0] - before < 50_000
+        finally:
+            tracemalloc.stop()
+
+    @pytest.mark.parametrize("option", [0, orjson.OPT_INDENT_2])
+    @pytest.mark.parametrize("append_newline", [0, orjson.OPT_APPEND_NEWLINE])
+    def test_numpy_array_float64_output_width(self, option, append_newline):
+        array = numpy.full(1000, -numpy.finfo(numpy.float64).tiny)
+        result = orjson.dumps(
+            array,
+            option=orjson.OPT_SERIALIZE_NUMPY | option | append_newline,
+        )
+        assert json.loads(result) == array.tolist()
+        assert result.endswith(b"\n") == bool(append_newline)
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="requires Linux RLIMIT_AS")
+    def test_numpy_array_float64_allocation_error(self):
+        # Limit a child process so allocation failure cannot kill the test runner.
+        code = textwrap.dedent(
+            """
+            import os
+            import resource
+            from pathlib import Path
+
+            import numpy
+            import orjson
+
+            array = numpy.full(1_000_000, 1.0, dtype=numpy.float64)
+            # Initialize NumPy serializer state before imposing the limit.
+            assert orjson.dumps(
+                array[:1], option=orjson.OPT_SERIALIZE_NUMPY
+            ) == b"[1.0]"
+            old_limit = resource.getrlimit(resource.RLIMIT_AS)
+            pages = int(Path("/proc/self/statm").read_text().split()[0])
+            virtual_size = pages * os.sysconf("SC_PAGE_SIZE")
+            # Enough room for the initial writer, but not the array reservation.
+            resource.setrlimit(
+                resource.RLIMIT_AS, (virtual_size + 8 * 1024 * 1024, old_limit[1])
+            )
+            try:
+                try:
+                    orjson.dumps(array, option=orjson.OPT_SERIALIZE_NUMPY)
+                except orjson.JSONEncodeError as exc:
+                    # Allocation failure uses the documented dumps() exception,
+                    # with the interpreter's MemoryError kept as the cause.
+                    assert "allocation failed" in str(exc), str(exc)
+                    assert isinstance(exc.__cause__, MemoryError), exc.__cause__
+                else:
+                    raise AssertionError("expected output allocation to fail")
+            finally:
+                resource.setrlimit(resource.RLIMIT_AS, old_limit)
+            # The interpreter and serializer remain usable after the error.
+            assert orjson.dumps(
+                array[:1], option=orjson.OPT_SERIALIZE_NUMPY
+            ) == b"[1.0]"
+            """
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    @pytest.mark.parametrize("shape", [(2,), (1, 2), (1, 1, 2)])
+    @pytest.mark.parametrize("option", [0, orjson.OPT_INDENT_2])
+    def test_numpy_datetime_array_error(self, shape, option):
+        array = numpy.array(
+            ["2021-01-01", "10000-01-01"], dtype="datetime64[s]"
+        ).reshape(shape)
+        with pytest.raises(orjson.JSONEncodeError, match="unrepresentable"):
+            orjson.dumps(array, option=orjson.OPT_SERIALIZE_NUMPY | option)
+
     def test_numpy_array_d1_uintp(self):
         low = numpy.iinfo(numpy.uintp).min
         high = numpy.iinfo(numpy.uintp).max

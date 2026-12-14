@@ -2,11 +2,12 @@
 // Copyright ijl (2026)
 
 use crate::ffi::PyUuidRef;
+use crate::serialize::SerializeError;
 use crate::serialize::writer::{JsonWriter, format_hyphenated};
 
 #[cold]
 #[inline(never)]
-pub(crate) fn write_uuid<B>(ob: PyUuidRef, buf: &mut B)
+pub(crate) fn write_uuid<B>(ob: PyUuidRef, buf: &mut B) -> Result<(), SerializeError>
 where
     B: JsonWriter,
 {
@@ -14,7 +15,8 @@ where
         const UUID_LENGTH: usize = 36;
         debug_assert!(buf.remaining_mut() >= UUID_LENGTH);
         let dst: &mut [u8; UUID_LENGTH] = &mut *buf.as_mut_buffer_ptr().cast::<[u8; UUID_LENGTH]>();
-        format_hyphenated(ob, dst);
+        format_hyphenated(ob, dst)?;
         buf.advance_mut(UUID_LENGTH);
     }
+    Ok(())
 }

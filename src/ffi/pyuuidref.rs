@@ -32,11 +32,16 @@ impl PyUuidRef {
     }
 
     #[inline]
-    pub(crate) fn value(&self, buffer: &mut [u8; 16]) {
+    pub(crate) fn value(&self, buffer: &mut [u8; 16]) -> bool {
         unsafe {
             let py_int = PyObject_GetAttr(self.ptr.as_ptr(), INT_ATTR_STR);
-            PyLong_AsByteArray(py_int.cast::<PyLongObject>(), buffer as *mut u8, 16, 0, 0);
+            if py_int.is_null() {
+                return false;
+            }
+            let result =
+                PyLong_AsByteArray(py_int.cast::<PyLongObject>(), buffer as *mut u8, 16, 0, 0);
             Py_DECREF(py_int);
+            result == 0
         }
     }
 }

@@ -57,10 +57,9 @@ fn non_str_time(key: PyTimeRef, opts: crate::opt::Opt) -> Result<String, Seriali
     Ok(buf.to_string())
 }
 
-#[allow(clippy::unnecessary_wraps)]
 fn non_str_uuid(key: PyUuidRef) -> Result<String, SerializeError> {
     let mut buf = SmallFixedBuffer::new();
-    write_uuid(key, &mut buf);
+    write_uuid(key, &mut buf)?;
     Ok(buf.to_string())
 }
 
@@ -127,6 +126,11 @@ pub(crate) fn pyobject_to_string(
             ObType::Uuid => non_str_uuid(PyUuidRef::from_ptr_unchecked(key)),
             ObType::Enum => {
                 let value = unsafe { crate::ffi::PyObject_GetAttr(key, VALUE_STR) };
+                if value.is_null() {
+                    return Err(SerializeError::UnsupportedType(PyStrRef::from_str(
+                        "enum value getter failed",
+                    )));
+                }
                 debug_assert!(unsafe { crate::ffi::Py_REFCNT(value) >= 2 });
                 let ret = pyobject_to_string(value, opts);
                 unsafe {

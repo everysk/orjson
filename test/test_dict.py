@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: (Apache-2.0 OR MIT)
 # Copyright ijl (2018-2025), J. Nick Koston (2022), Anders Kaseorg (2022)
 
+import json
+
 import pytest
 
 import orjson
@@ -96,6 +98,19 @@ class TestDict:
         assert orjson.loads(
             '{"cf_status_firefox67": "---", "cf_status_firefox57": "verified"}',
         ) == {"cf_status_firefox57": "verified", "cf_status_firefox67": "---"}
+
+    def test_dict_colliding_key_hashes(self):
+        a = bytes.fromhex(
+            "e8beac3920044b3e2d41412cf481ad9c6162636465666768696a6b6c6d6e6f70"
+        ).decode()
+        b = bytes.fromhex(
+            "e9beac3920044b3e2c41412cf481ad9c6162636465666768696a6b6c6d6e6f70"
+        ).decode()
+
+        expected = {a: 1, b: 2}
+        assert orjson.loads(json.dumps(expected).encode()) == expected
+        assert orjson.loads(json.dumps({a: 1}).encode()) == {a: 1}
+        assert orjson.loads(json.dumps({b: 2}).encode()) == {b: 2}
 
     def test_dict_pop_replace_first(self):
         "Test pop and replace a first key in a dict with other keys."
