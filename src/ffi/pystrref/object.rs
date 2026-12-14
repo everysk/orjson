@@ -232,7 +232,7 @@ impl PyStrRef {
     /// The key cache of loads() calls it on each hit, so the common case, an
     /// ASCII str, compares the bytes inline with no call.
     #[inline(always)]
-    #[cfg(feature = "inline_str")]
+    #[cfg(all(feature = "inline_str", not(Py_GIL_DISABLED)))]
     pub fn eq_short_key(&self, key: &str) -> bool {
         debug_assert!(key.len() <= 64);
         unsafe {
@@ -275,7 +275,7 @@ impl PyStrRef {
     }
 
     #[inline(always)]
-    #[cfg(not(feature = "inline_str"))]
+    #[cfg(all(not(feature = "inline_str"), not(Py_GIL_DISABLED)))]
     pub fn eq_short_key(&self, key: &str) -> bool {
         self.as_str() == Some(key)
     }
