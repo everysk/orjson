@@ -7,7 +7,15 @@ import sys
 def test_released_memoryview_is_rejected():
     code = """
 import mmap
+import sysconfig
+
 import orjson
+
+# a free-threaded build does not accept a memoryview at all
+if sysconfig.get_config_var('Py_GIL_DISABLED'):
+    expected = 'Input must be bytes or str'
+else:
+    expected = 'released memoryview'
 
 mapping = mmap.mmap(-1, mmap.PAGESIZE)
 mapping[:3] = b'[1]'
@@ -17,7 +25,7 @@ mapping.close()
 try:
     orjson.loads(view)
 except orjson.JSONDecodeError as exc:
-    assert 'released memoryview' in str(exc), str(exc)
+    assert expected in str(exc), str(exc)
 else:
     raise AssertionError('released memoryview accepted')
 """

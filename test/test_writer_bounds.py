@@ -66,7 +66,7 @@ class TestWriterBounds:
         # opening delimiters of 250 nested containers, and the 250 closing
         # delimiters follow it; 3.13.0 writes them past the end of the buffer
         def nest(inner):
-            value = [inner]
+            value: object = [inner]
             for idx in range(250):
                 value = [value] if idx % 2 else {"k": value}
             return value
