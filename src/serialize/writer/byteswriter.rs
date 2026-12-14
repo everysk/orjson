@@ -26,8 +26,6 @@ pub(crate) struct BytesWriter {
     cap: usize,
     len: usize,
     indent: usize,
-    // everysk: bytes that the open containers reserved for their items and
-    // closing delimiters, which a value of unbounded size must leave free.
     // everysk: `cap` less the space that the open containers are owed. See
     // `enter_container`.
     avail: usize,
