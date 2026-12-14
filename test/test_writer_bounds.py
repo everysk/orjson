@@ -9,6 +9,7 @@
 # a write after the end of the buffer ends the process when the result is
 # released.
 
+import dataclasses
 import json
 
 import pytest
@@ -87,6 +88,34 @@ class TestWriterBounds:
         value = [filler, *([MIN_INT] * 40)]
         assert orjson.loads(orjson.dumps(value)) == value
 
+    def test_fragment_then_ints_in_tuple(self, capacity, gap):
+        filler = _filler(capacity, gap)
+        value = (orjson.Fragment(json.dumps(filler)), *([MIN_INT] * 40))
+        assert orjson.loads(orjson.dumps(value)) == [filler, *([MIN_INT] * 40)]
+
+    @pytest.mark.parametrize(
+        "option",
+        [orjson.OPT_SORT_KEYS, orjson.OPT_NON_STR_KEYS],
+        ids=["sort_keys", "non_str_keys"],
+    )
+    def test_fragment_then_ints_in_dict_option(self, capacity, gap, option):
+        filler = _filler(capacity, gap)
+        # "!" sorts before the digits, so the filler is the first value
+        value = {"!": orjson.Fragment(json.dumps(filler))}
+        expected = {"!": filler}
+        for idx in range(40):
+            value[str(idx)] = MIN_INT
+            expected[str(idx)] = MIN_INT
+        assert orjson.loads(orjson.dumps(value, option=option)) == expected
+
+    def test_fragment_then_ints_in_dataclass(self, capacity, gap):
+        filler = _filler(capacity, gap)
+        fields = [("f", object)] + [(f"i{idx}", int) for idx in range(40)]
+        cls = dataclasses.make_dataclass("Bounds", fields)
+        value = cls(orjson.Fragment(json.dumps(filler)), *([MIN_INT] * 40))
+        expected = {"f": filler, **{f"i{idx}": MIN_INT for idx in range(40)}}
+        assert orjson.loads(orjson.dumps(value)) == expected
+
     def test_big_integer_then_ints(self, capacity, gap):
         # the int to str conversion of CPython has a limit of 4300 digits
         big = 10 ** min(capacity - gap, 4000)
@@ -128,4 +157,15 @@ def test_small_output_is_exact():
 
 def test_large_output_is_exact():
     value = list(range(100_000))
-    assert orjson.loads(orjson.dumps(value)) == value
+    assert orjson.dumps(value) == json.dumps(value, separators=(",", ":")).encode()
+
+
+@pytest.mark.parametrize("length", [50, 100, 300])
+def test_escaped_strs_then_floats(length):
+    """CVE-2026-111186: strings that escape to 6 bytes for each byte use the
+    space the list reserved for its later items, and the floats after them
+    are written past the end of the buffer. 3.13.0 aborts here with
+    PYTHONMALLOC=debug."""
+    for count in range(1, 400):
+        value = ["\x00" * length] * count + [-1.7976931348623157e308] * 300
+        assert json.loads(orjson.dumps(value)) == value
