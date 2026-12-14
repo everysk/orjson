@@ -7,6 +7,7 @@ pub(crate) enum PyMemoryViewRefError {
     NotType,
     NotCContiguous,
     NotSupported,
+    Released,
 }
 
 #[derive(Clone)]
@@ -32,7 +33,7 @@ impl PyMemoryViewRef {
             debug_assert!(!ptr.is_null());
             if crate::ffi::PyObject_Type(ptr) == &raw mut crate::ffi::PyMemoryView_Type {
                 if crate::ffi::PyMemoryView_IsReleased(ptr) {
-                    return Err(PyMemoryViewRefError::NotSupported);
+                    return Err(PyMemoryViewRefError::Released);
                 }
                 let membuf = crate::ffi::PyMemoryView_GET_BUFFER(ptr);
                 #[allow(clippy::cast_possible_wrap)]

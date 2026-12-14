@@ -16,8 +16,8 @@ view.release()
 mapping.close()
 try:
     orjson.loads(view)
-except orjson.JSONDecodeError:
-    pass
+except orjson.JSONDecodeError as exc:
+    assert 'released memoryview' in str(exc), str(exc)
 else:
     raise AssertionError('released memoryview accepted')
 """
