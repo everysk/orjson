@@ -1,6 +1,45 @@
 # Changelog
 
 
+## 3.13.1 - 2026-12-11
+
+Everysk release. It fixes the vulnerabilities of orjson 3.10.6 to 3.13.0
+(CERT VU#691395). The fixes other than the output buffer design are ports from
+Trail of Bits `meteorjson` (main at `25a1476`). The output buffer of `dumps()`
+has an Everysk design, which keeps the speed of 3.13.0: `meteorjson` checks
+the capacity before each token, and that made `dumps()` 10% to 40% slower.
+
+### Fixed
+
+- `dumps()`: keep each write to the output buffer in bounds
+(CVE-2026-120505). A container reserves once for its values of bounded size.
+A value of unbounded size (`str`, nested container, NumPy array, `Fragment`,
+big integer) now reserves its own output on top of what the open containers
+reserved. Before, a large value used the space of the container that holds
+it, and the values after it were written past the end of the buffer.
+- `dumps()`: fix output buffer reservations that were too small for NumPy
+arrays, which caused out-of-bounds writes (CVE-2026-120506).
+- `dumps()`: an allocation failure or an output that is too large raises
+`JSONEncodeError`, with the `MemoryError` as the cause.
+- `dumps()`: apply the recursion limit to tuples.
+- `loads()`: compare the key string on a key cache hit, so that two object
+keys with the same hash stay distinct.
+- `loads()`: reject a released `memoryview`.
+- Propagate errors from nested NumPy arrays, timezone callbacks, dataclass
+and Enum getters, and a failed UUID `int` lookup.
+- Fix reference leaks and lifetime errors for dataclasses, Enums, datetime
+callbacks, duplicate object keys, the cached `Fragment` type and NumPy values.
+- Fix zero-padding of `datetime.time` microseconds and NumPy months before
+1970.
+
+### Not included
+
+- The iterative parser of `meteorjson` for deeply nested JSON. It made
+`loads()` 3% to 5% slower. `loads()` keeps the depth limit of 1024, which is
+safe with a thread stack of the usual size, but not with one below about
+160 KiB (the default of musl is 128 KiB). 3.13.0 has the same limit.
+
+
 ## 3.13.0 - 2026-08-17
 
 ### Changed
