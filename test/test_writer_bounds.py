@@ -61,6 +61,21 @@ class TestWriterBounds:
                 value, expected = {"k": value}, {"k": expected}
         assert orjson.loads(orjson.dumps(value)) == expected
 
+    def test_fragment_then_deep_closing_delimiters(self, capacity, gap):
+        # CVE-2026-120505: the Fragment ends just under the capacity, after the
+        # opening delimiters of 250 nested containers, and the 250 closing
+        # delimiters follow it; 3.13.0 writes them past the end of the buffer
+        def nest(inner):
+            value = [inner]
+            for idx in range(250):
+                value = [value] if idx % 2 else {"k": value}
+            return value
+
+        prefix = orjson.dumps(nest(orjson.Fragment(b'""'))).index(b'""')
+        filler = "x" * (capacity - gap - prefix - 2)
+        output = orjson.dumps(nest(orjson.Fragment(json.dumps(filler))))
+        assert orjson.loads(output) == nest(filler)
+
     def test_fragment_then_fixed_size_values(self, capacity, gap):
         filler = _filler(capacity, gap)
         tail: list[object] = [
