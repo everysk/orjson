@@ -3,8 +3,11 @@
 import subprocess
 import sys
 
+import pytest
+
 
 def test_numpy_datetime_multiplier_raises():
+    pytest.importorskip("numpy")
     code = """
 import orjson
 import numpy as np

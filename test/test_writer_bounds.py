@@ -43,7 +43,7 @@ class TestWriterBounds:
 
     def test_fragment_then_ints_in_dict(self, capacity, gap):
         filler = _filler(capacity, gap)
-        value = {"f": orjson.Fragment(json.dumps(filler))}
+        value: dict[str, object] = {"f": orjson.Fragment(json.dumps(filler))}
         expected = {"f": filler}
         for idx in range(40):
             value[str(idx)] = MIN_INT
@@ -101,7 +101,7 @@ class TestWriterBounds:
     def test_fragment_then_ints_in_dict_option(self, capacity, gap, option):
         filler = _filler(capacity, gap)
         # "!" sorts before the digits, so the filler is the first value
-        value = {"!": orjson.Fragment(json.dumps(filler))}
+        value: dict[str, object] = {"!": orjson.Fragment(json.dumps(filler))}
         expected = {"!": filler}
         for idx in range(40):
             value[str(idx)] = MIN_INT

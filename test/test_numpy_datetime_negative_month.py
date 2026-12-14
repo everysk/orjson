@@ -3,8 +3,11 @@
 import subprocess
 import sys
 
+import pytest
+
 
 def test_numpy_datetime_negative_month():
+    pytest.importorskip("numpy")
     code = """
 import orjson
 import numpy as np
