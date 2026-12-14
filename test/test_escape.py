@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright ijl (2025)
 
+import json
+
+import pytest
+
 import orjson
 
 
@@ -125,3 +129,53 @@ def test_backslash():
 
 def test_quote():
     assert orjson.dumps('"') == b'"\\""'
+
+
+@pytest.mark.parametrize(
+    "size", [(1 << 20) - 1, 1 << 20, (1 << 20) + 1, (1 << 20) + 31]
+)
+def test_large_unescaped_string(size):
+    value = {"media": "a" * size}
+    expected = json.dumps(value, separators=(",", ":")).encode() + b"\n"
+    assert orjson.dumps(value, option=orjson.OPT_APPEND_NEWLINE) == expected
+
+
+@pytest.mark.parametrize("tail_size", [0, 1, 15, 16, 17, 31, 32, 33, 255])
+def test_large_string_at_vector_boundaries(tail_size):
+    # Count UTF-8 bytes when placing the end of the string around vector boundaries.
+    size = (1 << 20) + tail_size
+    text = "a" * (size - 2) + "é"
+    value = ["prefix", {text: text}, "suffix"]
+    expected = json.dumps(value, ensure_ascii=False, indent=2).encode() + b"\n"
+    options = orjson.OPT_INDENT_2 | orjson.OPT_APPEND_NEWLINE
+    assert orjson.dumps(value, option=options) == expected
+
+
+@pytest.mark.parametrize("offset", [0, 127, 128, 255, 256, (1 << 20) + 2])
+@pytest.mark.parametrize(
+    "insert",
+    ['"' * 320, "\\" * 320, "\x00" * 64, "☃"],
+    ids=["quotes", "backslashes", "control-bytes", "utf8"],
+)
+def test_large_string_in_container(offset, insert):
+    text = "a" * ((1 << 20) + 3)
+    value = {
+        "prefix": 123,
+        "media": [text[:offset] + insert + text[offset:]],
+        "suffix": 42,
+    }
+    expected = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+    assert orjson.dumps(value) == expected
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    ["\x00" * 64, '"' * 320, "\\" * 320],
+    ids=["control-bytes", "quotes", "backslashes"],
+)
+def test_large_string_with_expanding_escape_suffix(suffix):
+    # Each suffix expands by more bytes than the unescaped allocation's padding.
+    text = "a" * ((1 << 20) - 32) + suffix
+    value = {"media": text, "next": [1, 2]}
+    expected = json.dumps(value, separators=(",", ":")).encode()
+    assert orjson.dumps(value) == expected

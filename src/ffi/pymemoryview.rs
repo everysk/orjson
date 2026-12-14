@@ -31,6 +31,9 @@ impl PyMemoryViewRef {
         unsafe {
             debug_assert!(!ptr.is_null());
             if crate::ffi::PyObject_Type(ptr) == &raw mut crate::ffi::PyMemoryView_Type {
+                if crate::ffi::PyMemoryView_IsReleased(ptr) {
+                    return Err(PyMemoryViewRefError::NotSupported);
+                }
                 let membuf = crate::ffi::PyMemoryView_GET_BUFFER(ptr);
                 #[allow(clippy::cast_possible_wrap)]
                 if crate::ffi::PyBuffer_IsContiguous(membuf, b'C' as core::ffi::c_char) == 0 {

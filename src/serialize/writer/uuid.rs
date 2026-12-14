@@ -2,13 +2,16 @@
 // Copyright The Rust Project Developers (2013-2014), The Uuid Project Developers (2018)
 
 use crate::ffi::PyUuidRef;
+use crate::serialize::SerializeError;
 
-pub(crate) fn format_hyphenated(ob: PyUuidRef, dst: &mut [u8; 36]) {
+pub(crate) fn format_hyphenated(ob: PyUuidRef, dst: &mut [u8; 36]) -> Result<(), SerializeError> {
     const LOWER: [u8; 16] = *b"0123456789abcdef";
     const GROUPS: [(usize, usize); 5] = [(0, 8), (9, 13), (14, 18), (19, 23), (24, 36)];
 
     let mut src: [u8; 16] = [0; 16];
-    ob.value(&mut src);
+    if !ob.value(&mut src) {
+        return Err(SerializeError::UuidInvalid);
+    }
 
     let mut group_idx = 0;
     let mut i = 0;
@@ -28,4 +31,5 @@ pub(crate) fn format_hyphenated(ob: PyUuidRef, dst: &mut [u8; 36]) {
         }
         group_idx += 1;
     }
+    Ok(())
 }

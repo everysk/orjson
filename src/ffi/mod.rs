@@ -108,7 +108,7 @@ pub(crate) use pyo3_ffi::{
 pub(crate) use pyo3_ffi::{PyDateTime_DATE_GET_TZINFO, PyDict_SetItem, PyObject_Hash};
 
 #[cfg(all(CPython, not(Py_GIL_DISABLED)))]
-pub(crate) use buffer::PyMemoryView_GET_BUFFER;
+pub(crate) use buffer::{PyMemoryView_GET_BUFFER, PyMemoryView_IsReleased};
 
 #[cfg(not(feature = "inline_str"))]
 pub(crate) use pyo3_ffi::{PyUnicode_DATA, PyUnicode_KIND};

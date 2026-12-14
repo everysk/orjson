@@ -156,6 +156,7 @@ fn _init_typerefs_impl() -> bool {
         FIELD_TYPE = look_up_type_object(c"dataclasses", c"_FIELD");
 
         FRAGMENT_TYPE = orjson_fragmenttype_new();
+        Py_INCREF(FRAGMENT_TYPE.cast::<PyObject>());
 
         INT_ATTR_STR = PyUnicode_InternFromString(c"int".as_ptr());
         UTCOFFSET_METHOD_STR = PyUnicode_InternFromString(c"utcoffset".as_ptr());
@@ -216,7 +217,6 @@ unsafe fn look_up_numpy_type(
 ) -> *mut PyTypeObject {
     unsafe {
         let ptr = PyMapping_GetItemString(numpy_module_dict, np_type.as_ptr());
-        Py_XDECREF(ptr);
         ptr.cast::<PyTypeObject>()
     }
 }

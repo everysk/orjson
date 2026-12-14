@@ -227,6 +227,58 @@ impl PyStrRef {
     pub fn as_str(&self) -> Option<&'static str> {
         to_str_via_ffi(self.as_ptr())
     }
+
+    /// everysk: true when this str is `key`, for a key of 64 bytes or less.
+    /// The key cache of loads() calls it on each hit, so the common case, an
+    /// ASCII str, compares the bytes inline with no call.
+    #[inline(always)]
+    #[cfg(feature = "inline_str")]
+    pub fn eq_short_key(&self, key: &str) -> bool {
+        debug_assert!(key.len() <= 64);
+        unsafe {
+            let op = self.as_ptr().cast::<PyASCIIObject>();
+            if (*op).state & STATE_COMPACT_ASCII == STATE_COMPACT_ASCII {
+                let len = key.len();
+                if crate::util::isize_to_usize((*op).length) != len {
+                    return false;
+                }
+                let own = op.add(1).cast::<u8>().cast_const();
+                let other = key.as_ptr();
+                if len >= 8 {
+                    let mut idx = 0;
+                    while idx + 8 <= len {
+                        if own.add(idx).cast::<u64>().read_unaligned()
+                            != other.add(idx).cast::<u64>().read_unaligned()
+                        {
+                            return false;
+                        }
+                        idx += 8;
+                    }
+                    // the last 8 bytes, which can overlap the words above
+                    own.add(len - 8).cast::<u64>().read_unaligned()
+                        == other.add(len - 8).cast::<u64>().read_unaligned()
+                } else {
+                    let mut idx = 0;
+                    while idx < len {
+                        if *own.add(idx) != *other.add(idx) {
+                            return false;
+                        }
+                        idx += 1;
+                    }
+                    true
+                }
+            } else {
+                cold_path!();
+                self.as_str() == Some(key)
+            }
+        }
+    }
+
+    #[inline(always)]
+    #[cfg(not(feature = "inline_str"))]
+    pub fn eq_short_key(&self, key: &str) -> bool {
+        self.as_str() == Some(key)
+    }
 }
 
 #[repr(transparent)]
