@@ -131,8 +131,13 @@ def test_quote():
     assert orjson.dumps('"') == b'"\\""'
 
 
+# LARGE_STR of src/serialize/writer/byteswriter.rs: a str of this size or more
+# with no character to escape gets a buffer of its own length.
+LARGE_STR = (4 << 20) - 4096
+
+
 @pytest.mark.parametrize(
-    "size", [(1 << 20) - 1, 1 << 20, (1 << 20) + 1, (1 << 20) + 31]
+    "size", [LARGE_STR - 1, LARGE_STR, LARGE_STR + 1, LARGE_STR + 31]
 )
 def test_large_unescaped_string(size):
     value = {"media": "a" * size}
@@ -143,7 +148,7 @@ def test_large_unescaped_string(size):
 @pytest.mark.parametrize("tail_size", [0, 1, 15, 16, 17, 31, 32, 33, 255])
 def test_large_string_at_vector_boundaries(tail_size):
     # Count UTF-8 bytes when placing the end of the string around vector boundaries.
-    size = (1 << 20) + tail_size
+    size = LARGE_STR + tail_size
     text = "a" * (size - 2) + "é"
     value = ["prefix", {text: text}, "suffix"]
     expected = json.dumps(value, ensure_ascii=False, indent=2).encode() + b"\n"
@@ -151,14 +156,14 @@ def test_large_string_at_vector_boundaries(tail_size):
     assert orjson.dumps(value, option=options) == expected
 
 
-@pytest.mark.parametrize("offset", [0, 127, 128, 255, 256, (1 << 20) + 2])
+@pytest.mark.parametrize("offset", [0, 127, 128, 255, 256, LARGE_STR + 2])
 @pytest.mark.parametrize(
     "insert",
     ['"' * 320, "\\" * 320, "\x00" * 64, "☃"],
     ids=["quotes", "backslashes", "control-bytes", "utf8"],
 )
 def test_large_string_in_container(offset, insert):
-    text = "a" * ((1 << 20) + 3)
+    text = "a" * (LARGE_STR + 3)
     value = {
         "prefix": 123,
         "media": [text[:offset] + insert + text[offset:]],
@@ -175,7 +180,7 @@ def test_large_string_in_container(offset, insert):
 )
 def test_large_string_with_expanding_escape_suffix(suffix):
     # Each suffix expands by more bytes than the unescaped allocation's padding.
-    text = "a" * ((1 << 20) - 32) + suffix
+    text = "a" * (LARGE_STR - 32) + suffix
     value = {"media": text, "next": [1, 2]}
     expected = json.dumps(value, separators=(",", ":")).encode()
     assert orjson.dumps(value) == expected

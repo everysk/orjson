@@ -16,7 +16,12 @@ const BUFFER_LENGTH: usize = 4096;
 const OVERALLOCATION: usize = 64;
 const MINIMUM_RESERVE: usize = OVERALLOCATION * 2;
 const MAX_CAPACITY: usize = (isize::MAX as usize) - 1;
-const LARGE_STR: usize = 1024 * 1024;
+// everysk: a str of this size or more is scanned for characters to escape, so
+// that it can get its own length and not 8 times its length. A smaller str
+// reserves 8 times its length, as in 3.13.0: that reservation stays at 32 MiB
+// or less, which the allocator gives with no new pages, and the scan would
+// cost as much as the write of the str.
+const LARGE_STR: usize = 4 * 1024 * 1024 - 4096;
 
 pub(crate) struct BytesWriter {
     #[cfg(CPython)]
@@ -323,7 +328,7 @@ impl BytesWriter {
         Ok(())
     }
 
-    /// Grows the buffer for a str. A str of 1 MiB or more with no character
+    /// Grows the buffer for a str. A str of `LARGE_STR` or more with no character
     /// to escape gets its own length, not 8 times its length.
     #[cold]
     #[inline(never)]
