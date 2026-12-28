@@ -243,9 +243,10 @@ impl BytesWriter {
     //
     // Exception: a NumPy array, a NumPy scalar and a dataclass check against
     // `cap` (`reserve_array`, `reserve_delimiter`, `reserve_minimum`), so they
-    // can write into the space that the open containers are owed. They are safe only because `serialize_unlikely`
-    // calls `reserve_owed` after each of them. A new caller of these writers
-    // must also call `reserve_owed` after the value.
+    // can write into the space that the open containers are owed. They are
+    // safe only because `serialize_unlikely` calls `reserve_owed` after each
+    // of them. A new caller of these writers must also call `reserve_owed`
+    // after the value.
 
     /// Reserves `width` bytes for the bounded items of a container that opens,
     /// on top of what the open containers are owed. Returns `width` for
