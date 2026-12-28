@@ -16,7 +16,7 @@ pub(crate) fn serialize_fragment(
 ) -> Result<(), SerializeError> {
     match ob.value() {
         Ok(buffer) => {
-            writer.reserve(buffer.len() + 64);
+            writer.reserve_value(buffer.len().saturating_add(64))?;
             writer.put_slice(buffer);
             Ok(())
         }

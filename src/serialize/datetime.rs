@@ -31,6 +31,7 @@ where
                 10..=99 => buf.put_slice(b"0000"),
                 100..=999 => buf.put_slice(b"000"),
                 1000..=9999 => buf.put_slice(b"00"),
+                10000..=99999 => buf.put_u8(b'0'),
                 _ => {}
             }
             write_integer_u32(buf, microsecond);

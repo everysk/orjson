@@ -44,7 +44,7 @@ pub(crate) fn serialize_big_int(
     error: SerializeError,
 ) -> Result<(), SerializeError> {
     let val = big_int_to_string(ob, error)?;
-    writer.reserve(val.len() + 16);
+    writer.reserve_value(val.len() + 16)?;
     writer.put_slice(val.as_bytes());
     Ok(())
 }

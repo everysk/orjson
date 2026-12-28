@@ -23,9 +23,7 @@ impl PartialEq for PyDictRef {
 #[inline]
 fn reverse_pydict_incref(key: *mut pyo3_ffi::PyObject, value: *mut pyo3_ffi::PyObject) {
     unsafe {
-        if crate::ffi::_Py_IsImmortal(key) == 0 {
-            (*key).ob_refcnt.ob_refcnt -= 1;
-        }
+        crate::ffi::Py_DECREF(key);
         if crate::ffi::_Py_IsImmortal(value) == 0 {
             (*value).ob_refcnt.ob_refcnt -= 1;
         }
@@ -34,15 +32,18 @@ fn reverse_pydict_incref(key: *mut pyo3_ffi::PyObject, value: *mut pyo3_ffi::PyO
 
 #[cfg(Py_GIL_DISABLED)]
 #[inline]
-fn reverse_pydict_incref(_: *mut pyo3_ffi::PyObject, value: *mut pyo3_ffi::PyObject) {
-    unsafe { crate::ffi::Py_DECREF(value) }
+fn reverse_pydict_incref(key: *mut pyo3_ffi::PyObject, value: *mut pyo3_ffi::PyObject) {
+    unsafe {
+        crate::ffi::Py_DECREF(key);
+        crate::ffi::Py_DECREF(value);
+    }
 }
 
 #[cfg(not(Py_3_12))]
 #[inline]
 fn reverse_pydict_incref(key: *mut pyo3_ffi::PyObject, value: *mut pyo3_ffi::PyObject) {
     unsafe {
-        (*key).ob_refcnt -= 1;
+        crate::ffi::Py_DECREF(key);
         (*value).ob_refcnt -= 1;
     }
 }

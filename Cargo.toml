@@ -1,6 +1,6 @@
 [package]
 name = "orjson"
-version = "3.13.0"
+version = "3.13.1"
 authors = ["Everysk Support <support@everysk.com>"]
 description = "Fast, correct Python JSON library supporting dataclasses, datetimes, numpy, big integers, and special floating-point values."
 repository = "https://github.com/Everysk/orjson"

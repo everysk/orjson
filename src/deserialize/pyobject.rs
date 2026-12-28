@@ -25,7 +25,7 @@ pub(crate) fn get_unicode_key(key_str: &str) -> PyStrRef {
                         ))
                     },
                 );
-            entry.get()
+            entry.get(key_str)
         }
     }
 }

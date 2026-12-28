@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright ijl (2023-2025)
 
+import subprocess
+import sys
+
 import pytest
 
 import orjson
@@ -11,6 +14,32 @@ except ImportError:
     pd = None  # type: ignore
 
 from .util import needs_data, read_fixture_bytes
+
+
+def test_fragment_type_stays_alive_after_exports_removed():
+    script = """\
+import gc
+import sys
+import weakref
+import orjson
+fragment_type = orjson.Fragment
+weak = weakref.ref(fragment_type)
+del orjson.Fragment
+del sys.modules['orjson.orjson'].Fragment
+del fragment_type
+gc.collect()
+assert weak() is not None
+try:
+    orjson.dumps(object())
+except TypeError:
+    pass
+else:
+    raise AssertionError('expected TypeError')
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
 
 
 class TestFragment:

@@ -656,6 +656,47 @@ class TestBigIntegerTests:
         at_limit = b"1" * limit
         assert orjson.loads(at_limit, option=orjson.OPT_BIG_INTEGER) == int(at_limit)
 
+    def test_big_integer_loads_deeply_nested(self):
+        """
+        COD-21562: a big integer in deeply nested containers is read, in a
+        list and in a dict
+        """
+        big = 123456789012345678901234567890
+        value = orjson.loads(
+            b"[" * 1000 + str(big).encode() + b"]" * 1000,
+            option=orjson.OPT_BIG_INTEGER,
+        )
+        for _ in range(1000):
+            value = value[0]
+        assert value == big
+        value = orjson.loads(
+            b'{"k":' * 1000 + str(big).encode() + b"}" * 1000,
+            option=orjson.OPT_BIG_INTEGER,
+        )
+        for _ in range(1000):
+            value = value["k"]
+        assert value == big
+
+    def test_big_integer_loads_deeply_nested_too_long(self):
+        """
+        COD-21562: a big integer that is too long raises in deeply nested
+        containers, in a list and in a dict
+        """
+        limit = sys.get_int_max_str_digits()
+        if limit == 0:
+            pytest.skip("int max str digits limit is disabled")
+        digits = b"1" * (limit + 1)
+        with pytest.raises(orjson.JSONDecodeError):
+            orjson.loads(
+                b"[" * 100 + b'[1, "x", ' + digits + b"]" + b"]" * 100,
+                option=orjson.OPT_BIG_INTEGER,
+            )
+        with pytest.raises(orjson.JSONDecodeError):
+            orjson.loads(
+                b'{"k":' * 100 + b'{"a": [1], "b": ' + digits + b"}" + b"}" * 100,
+                option=orjson.OPT_BIG_INTEGER,
+            )
+
     def test_big_integer_loads_option_args(self):
         """
         loads() accepts option as a positional or keyword argument

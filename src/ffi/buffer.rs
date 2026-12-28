@@ -29,3 +29,9 @@ pub(crate) struct PyMemoryViewObject {
 pub(crate) unsafe fn PyMemoryView_GET_BUFFER(op: *mut PyObject) -> *const Py_buffer {
     unsafe { &raw const (*op.cast::<PyMemoryViewObject>()).view }
 }
+
+#[allow(non_snake_case)]
+#[inline(always)]
+pub(crate) unsafe fn PyMemoryView_IsReleased(op: *mut PyObject) -> bool {
+    unsafe { (*op.cast::<PyMemoryViewObject>()).flags & 0x001 != 0 }
+}

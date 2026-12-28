@@ -4,6 +4,8 @@
 use crate::ffi::PyStrRef;
 
 pub(crate) enum SerializeError {
+    AllocationFailed,
+    OutputTooLarge,
     ArgsMissingPositional,
     ArgsMultipleDefault,
     ArgsMultipleOption,
@@ -29,13 +31,20 @@ pub(crate) enum SerializeError {
     NumpyUnsupportedDatatype,
     NumpyUnsupportedDatetimeUnit(PyStrRef),
     UnsupportedType(PyStrRef),
+    UuidInvalid,
 }
 
 impl SerializeError {
     pub const fn may_have_cause(&self) -> bool {
         match self {
-            SerializeError::UnsupportedType(_) => true,
-            SerializeError::ArgsMissingPositional
+            // Keep the Python error from allocation or timezone callbacks as
+            // the cause so the original failure remains available to callers.
+            SerializeError::UnsupportedType(_)
+            | SerializeError::AllocationFailed
+            | SerializeError::DatetimeLibraryUnsupported
+            | SerializeError::UuidInvalid => true,
+            SerializeError::OutputTooLarge
+            | SerializeError::ArgsMissingPositional
             | SerializeError::ArgsMultipleDefault
             | SerializeError::ArgsMultipleOption
             | SerializeError::ArgsUnexpectedKeyword
@@ -43,7 +52,6 @@ impl SerializeError {
             | SerializeError::LoadsArgsMissingPositional
             | SerializeError::LoadsArgsMultipleOption
             | SerializeError::LoadsArgsUnexpectedKeyword
-            | SerializeError::DatetimeLibraryUnsupported
             | SerializeError::DefaultRecursionLimit
             | SerializeError::Integer53Bits
             | SerializeError::Integer64Bits
@@ -66,6 +74,8 @@ impl SerializeError {
     #[inline(never)]
     pub fn to_pyunicode(&self) -> PyStrRef {
         match self {
+            SerializeError::AllocationFailed => PyStrRef::from_str("JSON output allocation failed"),
+            SerializeError::OutputTooLarge => PyStrRef::from_str("JSON output is too large"),
             SerializeError::ArgsMissingPositional => {
                 PyStrRef::from_str("dumps() missing 1 required positional argument: 'obj'")
             }
@@ -125,6 +135,7 @@ impl SerializeError {
             }
             SerializeError::NumpyUnsupportedDatetimeUnit(msg) => *msg,
             SerializeError::UnsupportedType(msg) => *msg,
+            SerializeError::UuidInvalid => PyStrRef::from_str("UUID int attribute is invalid"),
         }
     }
 }

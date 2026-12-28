@@ -3,6 +3,9 @@
 
 import datetime
 import enum
+import subprocess
+import sys
+import weakref
 
 import pytest
 
@@ -58,6 +61,50 @@ class UnspecifiedEnum(enum.Enum):
 
 
 class TestEnum:
+    @pytest.mark.parametrize("as_key", [False, True])
+    def test_value_getter_error_does_not_crash(self, as_key):
+        script = f"""
+from enum import Enum
+import orjson
+
+class Item(Enum):
+    VALUE = 1
+
+    @property
+    def value(self):
+        raise ValueError("value unavailable")
+
+member = Item.VALUE
+if {as_key!r}:
+    orjson.dumps({{member: 1}}, option=orjson.OPT_NON_STR_KEYS)
+else:
+    orjson.dumps(member)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=False
+        )
+        assert result.returncode != 0
+        assert "value unavailable" in result.stderr
+
+    def test_value_getter_result_is_released(self):
+        refs = []
+
+        class Box(list):
+            pass
+
+        class Item(enum.Enum):
+            VALUE = 1
+
+            @property
+            def value(self):
+                result = Box([1])
+                refs.append(weakref.ref(result))
+                return result
+
+        for _ in range(10):
+            assert orjson.dumps(Item.VALUE) == b"[1]"
+        assert all(ref() is None for ref in refs)
+
     def test_cannot_subclass(self):
         """
         enum.Enum cannot be subclassed

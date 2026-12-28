@@ -93,14 +93,6 @@ unsafe impl JsonWriter for SmallFixedBuffer {
         }
     }
 
-    fn reserve(&mut self, _: usize) {
-        unimplemented!();
-    }
-
-    fn reserve_minimum(&mut self) {
-        unimplemented!();
-    }
-
     #[inline]
     fn quote(&mut self) {
         self.put_u8(b'"');

@@ -2,6 +2,9 @@
 # Copyright ijl (2019-2026)
 
 import datetime
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -34,6 +37,116 @@ AMSTERDAM_1937_DATETIMES = (
     b'["1937-01-01T12:00:27.000087+00:20"]',  # tzinfo<2022b and an example in RFC 3339
     b'["1937-01-01T12:00:27.000087+00:00"]',  # tzinfo>=2022b
 )
+
+
+def test_timezone_callback_releases_datetime_owner():
+    script = """\
+from datetime import datetime, timedelta, tzinfo
+import orjson
+items = []
+class Timezone(tzinfo):
+    def __getattribute__(self, name):
+        if name == 'convert':
+            items.clear()
+        return super().__getattribute__(name)
+    def utcoffset(self, dt):
+        return timedelta(0)
+    def dst(self, dt):
+        return timedelta(0)
+items.append(datetime(2026, 1, 1, tzinfo=Timezone()))
+assert orjson.dumps(items) == b'["2026-01-01T00:00:00+00:00"]'
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "PYTHONMALLOC": "debug"},
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "mode", ["offset_error", "convert_error", "normalize_error", "bad_offset"]
+)
+def test_timezone_callback_failure_is_catchable(mode):
+    script = """\
+from datetime import datetime, timedelta, tzinfo
+import orjson
+
+calls = []
+offset_error = ValueError("timezone callback failed")
+normalize_error = ValueError("normalization failed")
+
+class Zone(tzinfo):
+    def utcoffset(self, value):
+        calls.append("utcoffset")
+        if MODE == "bad_offset":
+            return None
+        raise offset_error
+    def dst(self, value):
+        return timedelta(0)
+
+class ConvertingZone(Zone):
+    def convert(self, value):
+        return value
+    @property
+    def dst(self):
+        # Only the convert dispatch should reach this provider's utcoffset.
+        raise AttributeError("dst")
+
+class NormalizingZone(Zone):
+    def normalize(self, value):
+        calls.append("normalize")
+        raise normalize_error
+    def utcoffset(self, value):
+        calls.append("utcoffset")
+        return timedelta(0)
+
+zone_type, expected_call, expected_cause = {
+    "offset_error": (Zone, "utcoffset", offset_error),
+    "convert_error": (ConvertingZone, "utcoffset", offset_error),
+    "normalize_error": (NormalizingZone, "normalize", normalize_error),
+    "bad_offset": (Zone, "utcoffset", None),
+}[MODE]
+try:
+    orjson.dumps(datetime(2024, 1, 1, tzinfo=zone_type()))
+except orjson.JSONEncodeError as exc:
+    assert exc.__cause__ is expected_cause, exc.__cause__
+else:
+    raise AssertionError("invalid timezone offset was accepted")
+assert calls == [expected_call], calls
+""".replace("MODE", repr(mode))
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "PYTHONMALLOC": "debug"},
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_timezone_normalize_releases_callback_results():
+    offset = datetime.timedelta(minutes=45)
+    normalized = datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone(offset))
+
+    class NormalizingZone(datetime.tzinfo):
+        def normalize(self, value):
+            return normalized
+
+        def utcoffset(self, value):
+            raise AssertionError("expected utcoffset on the normalized datetime")
+
+        def dst(self, value):
+            return None
+
+        def tzname(self, value):
+            return None
+
+    value = datetime.datetime(2024, 1, 1, tzinfo=NormalizingZone())
+    before = (sys.getrefcount(normalized), sys.getrefcount(offset))
+    assert orjson.dumps(value) == b'"2024-01-01T00:00:00+00:45"'
+    assert (sys.getrefcount(normalized), sys.getrefcount(offset)) == before
+
 
 AMSTERDAM_1937_DATETIMES_WITH_Z = (
     b'["1937-01-01T12:00:27.000087+00:20"]',

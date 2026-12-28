@@ -13,7 +13,7 @@ use crate::serialize::{
     obtype::{pyobject_to_obtype_likely, pyobject_to_obtype_unlikely},
     state::SerializerState,
     uuid::write_uuid,
-    writer::{BytesWriter, JsonWriter, WriteFormatter, format_escaped_str},
+    writer::{BytesWriter, JsonWriter, WriteFormatter},
 };
 use crate::typeref::{
     DATACLASS_FIELDS_STR, DICT_STR, FIELD_TYPE, FIELD_TYPE_STR, SLOTS_STR, TRUE, VALUE_STR,
@@ -32,7 +32,31 @@ use crate::ffi::{
     PyTimeRef, PyTupleIterator, PyTupleRef, PyTypeRef, PyUuidRef, PyVectorcall_NARGS,
 };
 
+// everysk: the space reserved for each item of a container when it opens. It
+// must be larger than the output of every value of bounded size plus its
+// separators; the largest is a UUID or a datetime, about 40 bytes. Values of
+// unbounded size reserve for themselves: see `BytesWriter::enter_container`.
 const PER_ITEM_RESERVE: usize = 128;
+
+/// everysk: a value kept in the stack frame, never in a register. The two
+/// functions with the hot item loops keep the size of their reservation in
+/// one from the open to the close of the container. As a plain local it took
+/// a register from the loop, which cost 5% to 10% on containers of numbers.
+struct StackSlot(core::mem::MaybeUninit<usize>);
+
+impl StackSlot {
+    #[inline(always)]
+    fn new(value: usize) -> Self {
+        let mut slot = Self(core::mem::MaybeUninit::uninit());
+        unsafe { core::ptr::write_volatile(slot.0.as_mut_ptr(), value) };
+        slot
+    }
+
+    #[inline(always)]
+    fn get(&self) -> usize {
+        unsafe { core::ptr::read_volatile(self.0.as_ptr()) }
+    }
+}
 
 #[cold]
 #[inline(never)]
@@ -83,16 +107,16 @@ where
         formatter: F,
         state: SerializerState,
         default: Option<NonNull<PyObject>>,
-    ) -> ContainerSerializer<F> {
-        ContainerSerializer::<F> {
+    ) -> Result<ContainerSerializer<F>, SerializeError> {
+        Ok(ContainerSerializer::<F> {
             formatter: formatter,
-            writer: BytesWriter::new(),
+            writer: BytesWriter::new()?,
             state: state,
             dict_opt: DictOption::from_state(state),
             recursion: 0,
             default_calls: 0,
             default: default,
-        }
+        })
     }
 }
 
@@ -101,10 +125,12 @@ where
     F: WriteFormatter + Clone,
 {
     pub fn write(&mut self, ptr: *mut PyObject) -> Result<NonNull<PyObject>, SerializeError> {
-        match self.serialize(ptr) {
-            Ok(()) => Ok(self
-                .writer
-                .finish(opt_enabled!(self.state.opts(), APPEND_NEWLINE))),
+        let result = self.serialize(ptr).and_then(|()| {
+            self.writer
+                .finish(opt_enabled!(self.state.opts(), APPEND_NEWLINE))
+        });
+        match result {
+            Ok(bytes) => Ok(bytes),
             Err(err) => {
                 cold_path!();
                 self.writer.abort();
@@ -115,15 +141,19 @@ where
 
     #[inline(always)]
     fn serialize_pair(&mut self, key: &str, value: *mut PyObject) -> Result<(), SerializeError> {
-        self.write_escaped_str(key);
-        F::map_key_value_separator(&mut self.writer);
+        self.writer.write_escaped_str(key)?;
+        F::map_key_value_separator(&mut self.writer)?;
         self.serialize(value)
     }
 
     #[inline(always)]
     fn serialize_tuple(&mut self, ob: PyTupleRef) -> Result<(), SerializeError> {
+        if self.recursion == 254 {
+            cold_path!();
+            return Err(SerializeError::RecursionLimit);
+        }
         if ob.len() == 0 {
-            self.writer.reserve_minimum();
+            self.writer.reserve_minimum()?;
             self.writer.put_slice(b"[]");
             Ok(())
         } else {
@@ -139,7 +169,7 @@ where
             return Err(SerializeError::RecursionLimit);
         }
         if ob.len() == 0 {
-            self.writer.reserve_minimum();
+            self.writer.reserve_minimum()?;
             self.writer.put_slice(b"[]");
             Ok(())
         } else {
@@ -155,17 +185,22 @@ where
     ) -> Result<(), SerializeError> {
         self.recursion += 1;
         assume!(array_iter.len() > 0);
-        F::reserve_array(&mut self.writer, array_iter.len(), PER_ITEM_RESERVE);
-        F::array_open(&mut self.writer);
+        let owed = StackSlot::new(self.writer.enter_container(F::container_width(
+            &self.writer,
+            array_iter.len(),
+            PER_ITEM_RESERVE,
+        ))?);
+        F::array_open(&mut self.writer)?;
 
         self.serialize(array_iter.next().unwrap().as_ptr())?;
 
         for each in array_iter {
-            F::item_separator(&mut self.writer);
+            F::item_separator(&mut self.writer)?;
             self.serialize(each.as_ptr())?;
         }
 
-        F::array_close(&mut self.writer);
+        F::array_close(&mut self.writer)?;
+        self.writer.leave_container(owed.get());
         self.recursion -= 1;
         Ok(())
     }
@@ -177,7 +212,7 @@ where
             return Err(SerializeError::RecursionLimit);
         }
         if dict.len() == 0 {
-            self.writer.reserve_minimum();
+            self.writer.reserve_minimum()?;
             self.writer.put_slice(b"{}");
             Ok(())
         } else {
@@ -194,15 +229,16 @@ where
 
     #[inline(never)]
     fn serialize_dict_generic(&mut self, dict: PyDictRef) -> Result<(), SerializeError> {
-        F::map_open(&mut self.writer);
-
         let map_iter = PyDictIterator::from_dict(dict).fuse();
-        F::reserve_map(&mut self.writer, map_iter.len(), PER_ITEM_RESERVE);
+        let owed = StackSlot::new(self.writer.enter_container(
+            F::container_width(&self.writer, map_iter.len(), PER_ITEM_RESERVE).saturating_mul(2),
+        )?);
+        F::map_open(&mut self.writer)?;
         let mut repeating = false;
 
         for (key, value) in map_iter {
             if repeating {
-                F::item_separator(&mut self.writer);
+                F::item_separator(&mut self.writer)?;
             } else {
                 repeating = true;
             }
@@ -214,11 +250,12 @@ where
                     return Err(SerializeError::KeyMustBeStr);
                 }
             }
-            F::map_key_value_separator(&mut self.writer);
+            F::map_key_value_separator(&mut self.writer)?;
             self.serialize(ptr)?;
         }
 
-        F::map_close(&mut self.writer);
+        F::map_close(&mut self.writer)?;
+        self.writer.leave_container(owed.get());
         Ok(())
     }
 
@@ -227,19 +264,22 @@ where
         &mut self,
         items: &Vec<(&str, *mut PyObject)>,
     ) -> Result<(), SerializeError> {
-        F::map_open(&mut self.writer);
-        F::reserve_map(&mut self.writer, items.len(), PER_ITEM_RESERVE);
+        let owed = self.writer.enter_container(
+            F::container_width(&self.writer, items.len(), PER_ITEM_RESERVE).saturating_mul(2),
+        )?;
+        F::map_open(&mut self.writer)?;
         let mut repeating = false;
         for (key, val) in items.iter().fuse() {
             if repeating {
-                F::item_separator(&mut self.writer);
+                F::item_separator(&mut self.writer)?;
             } else {
                 repeating = true;
             }
             self.serialize_pair(key, *val)?;
         }
 
-        F::map_close(&mut self.writer);
+        F::map_close(&mut self.writer)?;
+        self.writer.leave_container(owed);
         Ok(())
     }
 
@@ -320,7 +360,7 @@ where
             cold_path!();
             return Err(SerializeError::RecursionLimit);
         }
-        self.writer.reserve_minimum();
+        self.writer.reserve_minimum()?;
         let dict = unsafe { PyObject_GetAttr(ptr, DICT_STR) };
         let ob_type = unsafe { PyObject_Type(ptr) };
         if dict.is_null() {
@@ -357,12 +397,12 @@ where
             return Ok(());
         }
 
-        F::map_open(&mut self.writer);
-
-        let mut repeating = false;
-
         let map_iter = PyDictIterator::from_dict(dict).fuse();
-        F::reserve_map(&mut self.writer, map_iter.len(), PER_ITEM_RESERVE);
+        let owed = self.writer.enter_container(
+            F::container_width(&self.writer, map_iter.len(), PER_ITEM_RESERVE).saturating_mul(2),
+        )?;
+        F::map_open(&mut self.writer)?;
+        let mut repeating = false;
         for (key, value) in map_iter {
             // key
             match PyStrRef::from_ptr(key.as_ptr())
@@ -383,18 +423,19 @@ where
                     }
 
                     if repeating {
-                        F::item_separator(&mut self.writer);
+                        F::item_separator(&mut self.writer)?;
                     } else {
                         repeating = true;
                     }
-                    self.write_escaped_str(uni);
+                    self.writer.write_escaped_str(uni)?;
                 }
             }
-            F::map_key_value_separator(&mut self.writer);
+            F::map_key_value_separator(&mut self.writer)?;
             self.serialize(value.as_ptr())?;
         }
 
-        F::map_close(&mut self.writer);
+        F::map_close(&mut self.writer)?;
+        self.writer.leave_container(owed);
         Ok(())
     }
 
@@ -416,8 +457,10 @@ where
             self.writer.put_slice(b"{}");
             return Ok(());
         }
-        F::reserve_map(&mut self.writer, map_iter.len(), PER_ITEM_RESERVE);
-        F::map_open(&mut self.writer);
+        let owed = self.writer.enter_container(
+            F::container_width(&self.writer, map_iter.len(), PER_ITEM_RESERVE).saturating_mul(2),
+        )?;
+        F::map_open(&mut self.writer)?;
 
         let mut repeating = false;
         for (attr, field) in map_iter {
@@ -439,21 +482,25 @@ where
                 continue;
             }
 
-            let value = unsafe { PyObject_GetAttr(ptr, attr.as_ptr()) };
-            debug_assert!(unsafe { Py_REFCNT(value) >= 2 });
-            unsafe {
-                Py_DECREF(value);
-            }
-
             if repeating {
-                F::item_separator(&mut self.writer);
+                F::item_separator(&mut self.writer)?;
             } else {
                 repeating = true;
             }
-            self.serialize_pair(key_as_str, value)?;
+            let value = unsafe { PyObject_GetAttr(ptr, attr.as_ptr()) };
+            if value.is_null() {
+                return Err(SerializeError::UnsupportedType(PyStrRef::from_str(
+                    "dataclass field getter failed",
+                )));
+            }
+            debug_assert!(unsafe { Py_REFCNT(value) >= 1 });
+            let result = self.serialize_pair(key_as_str, value);
+            unsafe { Py_DECREF(value) };
+            result?;
         }
 
-        F::map_close(&mut self.writer);
+        F::map_close(&mut self.writer)?;
+        self.writer.leave_container(owed);
         Ok(())
     }
 
@@ -525,7 +572,7 @@ where
         {
             match ob.as_str() {
                 Some(uni) => {
-                    self.write_escaped_str(uni);
+                    self.writer.write_escaped_str(uni)?;
                     Ok(())
                 }
                 None => {
@@ -542,7 +589,7 @@ where
         {
             match ob.as_str() {
                 Some(uni) => {
-                    self.write_escaped_str(uni);
+                    self.writer.write_escaped_str(uni)?;
                     Ok(())
                 }
                 None => {
@@ -550,15 +597,6 @@ where
                     Err(SerializeError::InvalidStr)
                 }
             }
-        }
-    }
-
-    #[inline(always)]
-    fn write_escaped_str(&mut self, val: &str) {
-        unsafe {
-            self.writer.reserve(val.len() * 8 + 32);
-            let written = format_escaped_str(&mut self.writer, val);
-            self.writer.advance_mut(written);
         }
     }
 
@@ -575,10 +613,11 @@ where
 
     #[cold]
     #[inline(never)]
-    fn serialize_uuid(&mut self, ob: PyUuidRef) {
+    fn serialize_uuid(&mut self, ob: PyUuidRef) -> Result<(), SerializeError> {
         self.writer.quote();
-        write_uuid(ob, &mut self.writer);
+        write_uuid(ob, &mut self.writer)?;
         self.writer.quote();
+        Ok(())
     }
 
     #[inline(never)]
@@ -629,8 +668,15 @@ where
     #[inline(never)]
     fn serialize_enum(&mut self, ptr: *mut PyObject) -> Result<(), SerializeError> {
         let value = unsafe { PyObject_GetAttr(ptr, VALUE_STR) };
-        debug_assert!(unsafe { Py_REFCNT(value) >= 2 });
-        self.serialize(value)
+        if value.is_null() {
+            return Err(SerializeError::UnsupportedType(PyStrRef::from_str(
+                "enum value getter failed",
+            )));
+        }
+        debug_assert!(unsafe { Py_REFCNT(value) >= 1 });
+        let result = self.serialize(value);
+        unsafe { Py_DECREF(value) };
+        result
     }
 
     #[inline(always)]
@@ -662,10 +708,14 @@ where
             Some(ObType::Bool) => {
                 self.serialize_bool(unsafe { PyBoolRef::from_ptr_unchecked(ptr) })
             }
-            Some(ObType::None) => self.serialize_none(),
-            Some(ObType::Float) => serialize_float(&mut self.writer, unsafe {
-                PyFloatRef::from_ptr_unchecked(ptr)
-            }),
+            Some(ObType::None) => {
+                self.serialize_none();
+            }
+            Some(ObType::Float) => {
+                serialize_float(&mut self.writer, unsafe {
+                    PyFloatRef::from_ptr_unchecked(ptr)
+                });
+            }
             Some(ObType::List) => {
                 self.serialize_list(unsafe { PyListRef::from_ptr_unchecked(ptr) })?
             }
@@ -688,13 +738,19 @@ where
     #[inline(never)]
     pub fn serialize_unlikely(&mut self, ptr: *mut PyObject) -> Result<(), SerializeError> {
         match pyobject_to_obtype_unlikely(PyTypeRef::from_pyobject(ptr), self.state.opts()) {
-            ObType::List => self.serialize_list(unsafe { PyListRef::from_ptr_unchecked(ptr) })?,
-            ObType::Dict => self.serialize_map(unsafe { PyDictRef::from_ptr_unchecked(ptr) })?,
+            // everysk: a container keeps free what the open containers are
+            // owed, so it returns before the check at the end.
+            ObType::List => {
+                return self.serialize_list(unsafe { PyListRef::from_ptr_unchecked(ptr) });
+            }
+            ObType::Dict => {
+                return self.serialize_map(unsafe { PyDictRef::from_ptr_unchecked(ptr) });
+            }
             ObType::Int => self.serialize_int(unsafe { PyIntRef::from_ptr_unchecked(ptr) })?,
             ObType::Datetime => {
                 self.serialize_datetime(unsafe { PyDateTimeRef::from_ptr_unchecked(ptr) })?;
             }
-            ObType::Uuid => self.serialize_uuid(unsafe { PyUuidRef::from_ptr_unchecked(ptr) }),
+            ObType::Uuid => self.serialize_uuid(unsafe { PyUuidRef::from_ptr_unchecked(ptr) })?,
             ObType::Date => self.serialize_date(unsafe { PyDateRef::from_ptr_unchecked(ptr) })?,
             ObType::Time => self.serialize_time(unsafe { PyTimeRef::from_ptr_unchecked(ptr) })?,
             ObType::StrSubclass => {
@@ -717,7 +773,7 @@ where
                 self.serialize_unknown(ptr)?;
             }
             ObType::Tuple => {
-                self.serialize_tuple(unsafe { PyTupleRef::from_ptr_unchecked(ptr) })?
+                return self.serialize_tuple(unsafe { PyTupleRef::from_ptr_unchecked(ptr) });
             }
             ObType::Dataclass => self.serialize_dataclass(ptr)?,
             ObType::NumpyScalar => {
@@ -731,7 +787,10 @@ where
             ObType::Enum => self.serialize_enum(ptr)?,
             ObType::None | ObType::Bool | ObType::Str => unreachable_unchecked!(),
         }
-        Ok(())
+        // everysk: this path has the values of unbounded size (a NumPy array,
+        // a Fragment, the result of default). Keep free what the open
+        // containers are owed, whatever the value reserved for itself.
+        self.writer.reserve_owed()
     }
 }
 

@@ -11,7 +11,7 @@ use crate::opt::Opt;
 use crate::serialize::{
     error::SerializeError,
     writer::{
-        BytesWriter, JsonWriter, f16_to_f32, write_float32, write_float64, write_integer_i32,
+        BytesWriter, f16_to_f32, write_float32, write_float64, write_integer_i32,
         write_integer_i64, write_integer_u32, write_integer_u64,
     },
 };
@@ -30,6 +30,7 @@ impl NumpyScalar {
     #[cold]
     #[inline(never)]
     pub fn write(&self, buf: &mut BytesWriter) -> Result<(), SerializeError> {
+        buf.reserve_minimum()?;
         unsafe {
             let ob_type = crate::ffi::PyObject_Type(self.ptr);
             let scalar_types =
@@ -141,7 +142,6 @@ impl NumpyFloat16 {
     #[cold]
     #[inline(never)]
     pub fn write(&self, buf: &mut BytesWriter) {
-        buf.reserve_minimum();
         write_float32(buf, f16_to_f32(self.value));
     }
 }
@@ -150,7 +150,6 @@ impl NumpyFloat32 {
     #[cold]
     #[inline(never)]
     pub fn write(&self, buf: &mut BytesWriter) {
-        buf.reserve_minimum();
         write_float32(buf, self.value);
     }
 }
@@ -159,7 +158,6 @@ impl NumpyFloat64 {
     #[cold]
     #[inline(never)]
     pub fn write(&self, buf: &mut BytesWriter) {
-        buf.reserve_minimum();
         write_float64(buf, self.value);
     }
 }
@@ -168,7 +166,6 @@ impl NumpyBool {
     #[cold]
     #[inline(never)]
     pub fn write(&self, buf: &mut BytesWriter) {
-        buf.reserve_minimum();
         buf.put_bool(self.value);
     }
 }
