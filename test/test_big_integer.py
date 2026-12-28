@@ -658,8 +658,8 @@ class TestBigIntegerTests:
 
     def test_big_integer_loads_deeply_nested(self):
         """
-        COD-21562: a big integer in deeply nested containers is read, and
-        one that is too long raises, in a list and in a dict
+        COD-21562: a big integer in deeply nested containers is read, in a
+        list and in a dict
         """
         big = 123456789012345678901234567890
         value = orjson.loads(
@@ -677,6 +677,11 @@ class TestBigIntegerTests:
             value = value["k"]
         assert value == big
 
+    def test_big_integer_loads_deeply_nested_too_long(self):
+        """
+        COD-21562: a big integer that is too long raises in deeply nested
+        containers, in a list and in a dict
+        """
         limit = sys.get_int_max_str_digits()
         if limit == 0:
             pytest.skip("int max str digits limit is disabled")

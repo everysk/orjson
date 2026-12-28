@@ -16,6 +16,19 @@ import orjson
 from .util import numpy
 
 
+def _widest_numpy_value(dtype):
+    """The value of `dtype` with the widest JSON output."""
+    kind = numpy.dtype(dtype).kind
+    return {
+        "b": lambda: False,
+        "i": lambda: numpy.iinfo(dtype).min,
+        "u": lambda: numpy.iinfo(dtype).max,
+        "f": lambda: -numpy.finfo(dtype).smallest_subnormal,
+        # the latest datetime that the datetime library accepts
+        "M": lambda: numpy.datetime64("9999-12-30T21:59:59.999999"),
+    }[kind]()
+
+
 def numpy_default(obj):
     if isinstance(obj, numpy.ndarray):
         return obj.tolist()
@@ -73,6 +86,40 @@ class TestNumpy:
             assert tracemalloc.get_traced_memory()[0] - before < 50_000
         finally:
             tracemalloc.stop()
+
+    @pytest.mark.parametrize(
+        "dtype",
+        [
+            "bool",
+            "int8",
+            "int16",
+            "int32",
+            "int64",
+            "uint8",
+            "uint16",
+            "uint32",
+            "uint64",
+            "float16",
+            "float32",
+            "float64",
+            "datetime64[us]",
+        ],
+    )
+    @pytest.mark.parametrize("option", [0, orjson.OPT_INDENT_2])
+    @pytest.mark.parametrize("shape", [(20_000,), (-1, 2, 5)])
+    # numpy reads the "+00:00" of OPT_NAIVE_UTC back with a warning
+    @pytest.mark.filterwarnings("ignore:no explicit representation of timezones")
+    def test_numpy_array_widest_items(self, dtype, option, shape):
+        # every item has the widest output of its dtype, so a reservation
+        # that is too small for one dtype writes past the end of the buffer
+        array = numpy.full(20_000, _widest_numpy_value(dtype), dtype=dtype)
+        array = array.reshape(shape)
+        output = orjson.dumps(
+            array,
+            option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NAIVE_UTC | option,
+        )
+        result = numpy.array(json.loads(output), dtype=dtype)
+        assert numpy.array_equal(result, array)
 
     @pytest.mark.parametrize("option", [0, orjson.OPT_INDENT_2])
     @pytest.mark.parametrize("append_newline", [0, orjson.OPT_APPEND_NEWLINE])
