@@ -18,8 +18,8 @@ assert orjson.dumps(
 for value in (np.array([0], dtype="datetime64[2D]"), np.datetime64(0, "2D")):
     try:
         orjson.dumps(value, option=orjson.OPT_SERIALIZE_NUMPY)
-    except TypeError:
-        pass
+    except TypeError as exc:
+        assert str(exc) == "unsupported numpy.datetime64 unit: unit with a multiplier", exc
     else:
         raise AssertionError("expected an unsupported-unit error")
 """

@@ -31,6 +31,8 @@ pub(crate) enum NumpyDatetimeUnit {
     Femtoseconds,
     Attoseconds,
     Generic,
+    // everysk: a unit with a multiplier, such as `datetime64[2s]`.
+    Multiplier,
 }
 
 impl NumpyDatetimeUnit {
@@ -52,6 +54,7 @@ impl NumpyDatetimeUnit {
             Self::Femtoseconds => "femtoseconds",
             Self::Attoseconds => "attoseconds",
             Self::Generic => "generic",
+            Self::Multiplier => "unit with a multiplier",
         }
     }
 }
@@ -119,7 +122,7 @@ impl NumpyDatetimeUnit {
                             "fs" => Self::Femtoseconds,
                             "as" => Self::Attoseconds,
                             "generic" => Self::Generic,
-                            _ => Self::Generic,
+                            _ => Self::Multiplier,
                         };
                         unsafe {
                             Py_DECREF(dtype);
