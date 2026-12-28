@@ -23,7 +23,12 @@ def _widest_numpy_value(dtype):
         "b": lambda: False,
         "i": lambda: numpy.iinfo(dtype).min,
         "u": lambda: numpy.iinfo(dtype).max,
-        "f": lambda: -numpy.finfo(dtype).smallest_subnormal,
+        # a negative value with all the digits of the dtype and an exponent
+        "f": lambda: {
+            "float16": -0.000061035156,
+            "float32": -1.2345678e-30,
+            "float64": -1.2345678901234567e-300,
+        }[dtype],
         # the latest datetime that the datetime library accepts
         "M": lambda: numpy.datetime64("9999-12-30T21:59:59.999999"),
     }[kind]()
