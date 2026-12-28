@@ -48,8 +48,9 @@ const I8_MAX_LEN: usize = <i8 as itoap::Integer>::MAX_LEN;
 const BOOL_MAX_LEN: usize = "false".len();
 
 /// `write_numpy_datetime`'s widest output: a quoted RFC 3339 timestamp,
-/// `"YYYY-MM-DDTHH:MM:SS.ffffff+00:00"`, which is 34 bytes. datetime64's range
-/// is years 1678-2262, so the year is always four digits.
+/// `"YYYY-MM-DDTHH:MM:SS.ffffff+00:00"`, which is 34 bytes. The year has four
+/// digits at most: `NumpyDatetimeUnit::datetime` rejects a year out of
+/// `0..=9999`.
 const DATETIME64_MAX_LEN: usize = 40;
 
 pub(crate) enum PyArrayError {

@@ -91,9 +91,11 @@ impl BytesWriter {
     #[inline]
     pub fn finish(&mut self, append: bool) -> Result<NonNull<PyObject>, SerializeError> {
         self.append_and_terminate(append)?;
-        // everysk: set the size and do not reallocate, as orjson 3.13.0 does.
-        // A reallocation to release the unused capacity costs more than the
-        // serialization of a small or medium document.
+        // everysk: set the size and do not reallocate. 3.13.0 calls
+        // `_PyBytes_Resize` after `Py_SET_SIZE`, and that call returns at once
+        // because the size did not change, so 3.13.0 does not reallocate
+        // either. A reallocation to release the unused capacity costs more
+        // than the serialization of a small or medium document.
         unsafe {
             crate::ffi::Py_SET_SIZE(
                 self.bytes.cast::<crate::ffi::PyVarObject>(),
@@ -234,11 +236,16 @@ impl BytesWriter {
     // smaller than the per-item estimate) with their separators and its
     // closing delimiter. The sum of these reservations for the containers
     // that are open is what they are "owed"; `avail` is `cap` less that sum.
-    // A value of unbounded size (str, a nested container, a NumPy array, a
-    // Fragment, a big integer) checks its own maximum output against `avail`,
-    // not `cap`, so when it ends the space that the open containers count on
-    // is still free. The bounded values and the separators then need no
-    // check.
+    // A value of unbounded size (str, a nested container, a Fragment, a big
+    // integer) checks its own maximum output against `avail`, not `cap`, so
+    // when it ends the space that the open containers count on is still free.
+    // The bounded values and the separators then need no check.
+    //
+    // Exception: a NumPy array, a NumPy scalar and a dataclass check against
+    // `cap` (`reserve_array`, `reserve_delimiter`, `reserve_minimum`), so they
+    // can write into the space that the open containers are owed. They are safe only because `serialize_unlikely`
+    // calls `reserve_owed` after each of them. A new caller of these writers
+    // must also call `reserve_owed` after the value.
 
     /// Reserves `width` bytes for the bounded items of a container that opens,
     /// on top of what the open containers are owed. Returns `width` for
@@ -259,6 +266,9 @@ impl BytesWriter {
     #[inline(always)]
     pub fn leave_container(&mut self, width: usize) {
         self.avail += width;
+        // The values of the container that closed used only its own
+        // reservation, not the space of the containers that are still open.
+        debug_assert!(self.len <= self.avail);
     }
 
     /// The space that the open containers are owed.
@@ -430,8 +440,8 @@ pub(crate) trait WriteFormatter {
     /// Indentation this formatter adds to every item of a container.
     ///
     /// `array_open`/`map_open` apply it, but they run *after*
-    /// `reserve_array`/`reserve_map`, so the reservations add it themselves
-    /// rather than reading the not-yet-incremented `writer.indent`.
+    /// `container_width`, so `container_width` adds it itself rather than
+    /// reading the not-yet-incremented `writer.indent`.
     const ITEM_INDENT: usize;
 
     fn array_open(writer: &mut BytesWriter) -> Result<(), SerializeError>;
@@ -451,8 +461,9 @@ pub(crate) trait WriteFormatter {
     ///
     /// Typed arrays pass the exact maximum JSON width of one item, excluding
     /// separators, which makes the result a sufficient bound for the whole
-    /// array on its own. Python containers pass an estimate instead and reserve
-    /// each value again as they write it.
+    /// array on its own. Python containers pass an estimate of the widest
+    /// bounded value instead. A value of unbounded size in a Python container
+    /// does its own reservation; a bounded value writes with no new check.
     #[inline]
     fn container_width(writer: &BytesWriter, num_items: usize, max_item_width: usize) -> usize {
         // Open/close indent the items one level deeper than the current indent.

@@ -12,19 +12,23 @@ the capacity before each token, and that made `dumps()` 10% to 40% slower.
 ### Fixed
 
 - `dumps()`: keep each write to the output buffer in bounds
-(CVE-2026-120505). A container reserves once for its values of bounded size.
-A value of unbounded size (`str`, nested container, NumPy array, `Fragment`,
-big integer) now reserves its own output on top of what the open containers
-reserved. Before, a large value used the space of the container that holds
-it, and the values after it were written past the end of the buffer.
+(CVE-2026-120505, CVE-2026-111186). A container reserves once for its values
+of bounded size. A value of unbounded size (`str`, nested container,
+`Fragment`, big integer) now reserves its own output on top of what the open
+containers reserved. A NumPy value and a dataclass reserve only for their own
+output, and `dumps()` then restores what the open containers reserved.
+Before, a large value used the space of the container that holds it, and the
+values after it were written past the end of the buffer.
 - `dumps()`: fix output buffer reservations that were too small for NumPy
 arrays, which caused out-of-bounds writes (CVE-2026-120506).
 - `dumps()`: an allocation failure or an output that is too large raises
-`JSONEncodeError`, with the `MemoryError` as the cause.
+`JSONEncodeError`. An allocation failure has the `MemoryError` as the cause.
 - `dumps()`: apply the recursion limit to tuples.
 - `loads()`: compare the key string on a key cache hit, so that two object
-keys with the same hash stay distinct.
-- `loads()`: reject a released `memoryview`.
+keys with the same hash stay distinct (CVE-2026-111182).
+- `loads()`: reject a released `memoryview` (CVE-2026-111189).
+- `dumps()`: a NumPy `datetime64` unit with a multiplier, such as
+`datetime64[2s]`, raises `JSONEncodeError`. Before, it aborted the process.
 - Propagate errors from nested NumPy arrays, timezone callbacks, dataclass
 and Enum getters, and a failed UUID `int` lookup.
 - Fix reference leaks and lifetime errors for dataclasses, Enums, datetime
